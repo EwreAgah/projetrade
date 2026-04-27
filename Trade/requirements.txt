@@ -1,0 +1,7 @@
+oandapyV20
+pandas
+python-dotenv
+requests
+fastapi
+uvicorn
+jinja2

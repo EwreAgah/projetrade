@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <title>AI Trade Pro - Professional Terminal</title>
+    <script src="https://unpkg.com/react@18/umd/react.development.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/lightweight-charts@4.1.1/dist/lightweight-charts.standalone.production.js"></script>
+    
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Roboto+Mono:wght@400;700&display=swap');
+        :root { --bg: #0b0e11; --sidebar: #1e222d; --blue: #2962ff; }
+        body { background-color: var(--bg); margin: 0; color: white; font-family: -apple-system, sans-serif; overflow: hidden; }
+        .scrollbar-hide::-webkit-scrollbar { display: none; }
+        
+        #price-scale-timer {
+            position: absolute;
+            right: 0;
+            width: 70px;
+            background-color: var(--blue);
+            color: white;
+            padding: 3px 0;
+            font-size: 11px;
+            font-family: 'Roboto Mono', monospace;
+            z-index: 1000;
+            text-align: center;
+            font-weight: bold;
+            pointer-events: none;
+            border-radius: 2px 0 0 2px;
+        }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+
+    {% raw %}
+    <script type="text/babel">
+        const { useState, useEffect, useRef } = React;
+
+        const App = () => {
+            const [pair, setPair] = useState('EUR_USD');
+            const [gran, setGran] = useState('H1');
+            const [searchTerm, setSearchTerm] = useState('');
+            const [displayValue, setDisplayValue] = useState('EUR_USD');
+            const [allInstruments, setAllInstruments] = useState([]);
+            const [lastPrice, setLastPrice] = useState(0);
+            
+            const chartContainerRef = useRef();
+            const chartRef = useRef();
+            const seriesRef = useRef();
+            const timerRef = useRef();
+
+            useEffect(() => {
+                setDisplayValue(pair);
+            }, [pair]);
+
+            // Enstrümanları Yükle
+            useEffect(() => {
+                fetch(`/api/instruments`).then(r => r.json()).then(setAllInstruments);
+            }, []);
+
+            // Grafik Motorunu Başlat
+            useEffect(() => {
+                if (!chartContainerRef.current) return;
+
+                const chart = LightweightCharts.createChart(chartContainerRef.current, {
+                    layout: { background: { color: '#0b0e11' }, textColor: '#d1d4dc' },
+                    grid: { vertLines: { color: '#161921' }, horzLines: { color: '#161921' } },
+                    rightPriceScale: { borderColor: '#2b2b43', autoScale: true, width: 70 },
+                    timeScale: { borderColor: '#2b2b43', timeVisible: true },
+                    crosshair: { mode: LightweightCharts.CrosshairMode.Normal }
+                });
+
+                const series = chart.addCandlestickSeries({ 
+                    upColor: '#26a69a', downColor: '#ef5350', borderVisible: false,
+                    wickUpColor: '#26a69a', wickDownColor: '#ef5350',
+                    priceFormat: { type: 'price', precision: 5, minMove: 0.00001 }
+                });
+
+                chartRef.current = chart;
+                seriesRef.current = series;
+
+                const load = async () => {
+                    const res = await fetch(`/api/candles/${pair}/${gran}`);
+                    const data = await res.json();
+                    if (data.candles && seriesRef.current) {
+                        seriesRef.current.setData(data.candles);
+                        setLastPrice(data.candles[data.candles.length - 1].close);
+                    }
+                };
+
+                load();
+                const interval = setInterval(load, 5000);
+
+                const handleResize = () => chart.applyOptions({ width: chartContainerRef.current.clientWidth });
+                window.addEventListener('resize', handleResize);
+
+                return () => {
+                    window.removeEventListener('resize', handleResize);
+                    chart.remove();
+                    chartRef.current = null;
+                };
+            }, [pair, gran]);
+
+            // Atomik Sayaç (TradingView Stili)
+            useEffect(() => {
+                const updateTimer = () => {
+                    if (!seriesRef.current || !timerRef.current) return;
+                    
+                    const granSec = { 'M1':60,'M5':300,'M15':900,'H1':3600,'H4':14400,'D':86400 }[gran] || 3600;
+                    const now = Math.floor(Date.now() / 1000);
+                    const diff = granSec - (now % granSec);
+                    
+                    const h = Math.floor(diff / 3600);
+                    const m = Math.floor((diff % 3600) / 60);
+                    const s = diff % 60;
+                    const timeStr = (h > 0 ? h + "." : "") + m.toString().padStart(2, '0') + "." + s.toString().padStart(2, '0');
+                    
+                    timerRef.current.innerText = timeStr;
+                    
+                    if (lastPrice > 0) {
+                        const coord = seriesRef.current.priceToCoordinate(lastPrice);
+                        if (coord !== null) timerRef.current.style.top = (coord + 9) + 'px';
+                    }
+                };
+
+                const interval = setInterval(updateTimer, 1000);
+                return () => clearInterval(interval);
+            }, [gran, lastPrice]);
+
+            return (
+                <div className="flex h-screen w-full bg-[#0b0e11] overflow-hidden font-sans">
+                    {/* Sidebar */}
+                    <div className="w-[180px] bg-[#1e222d] border-r border-[#2b2b43] flex flex-col z-50 shadow-2xl">
+                        <div className="p-6 font-bold text-blue-500 text-xl tracking-tight border-b border-[#2b2b43] text-center italic">AI TRADE</div>
+                        <div className="p-4 bg-[#2a2e39] border-l-4 border-blue-500 text-white text-sm font-medium">📈 Grafik</div>
+                        <div className="mt-auto p-4 text-[10px] text-gray-500 border-t border-[#2b2b43]">
+                            <span className="inline-block w-2 h-2 rounded-full bg-green-500 mr-2 shadow-[0_0_5px_#22c55e]"></span>
+                            OANDA LIVE FEED
+                        </div>
+                    </div>
+
+                    {/* Main Area */}
+                    <div className="flex-1 flex flex-col p-3 overflow-hidden">
+                        <div className="flex gap-4 mb-3 items-center relative z-[1001]">
+                            {/* Parite Arama */}
+                            <div className="relative">
+                                <input 
+                                    type="text" 
+                                    placeholder="Parite Ara..." 
+                                    className="bg-[#2a2e39] border border-[#363a45] px-4 py-2 rounded text-sm outline-none w-56 font-bold text-white focus:border-blue-500 transition-all shadow-inner"
+                                    onChange={(e) => {
+                                        const val = e.target.value.toUpperCase();
+                                        setDisplayValue(val);
+                                        setSearchTerm(val);
+                                    }}
+                                    value={displayValue}
+                                    onFocus={() => {
+                                        setDisplayValue('');
+                                        setSearchTerm('');
+                                    }}
+                                    onBlur={() => {
+                                        // Seçim yapılmasına zaman tanımak için kısa bir gecikme
+                                        setTimeout(() => {
+                                            if (!searchTerm) setDisplayValue(pair);
+                                            setSearchTerm('');
+                                        }, 200);
+                                    }}
+                                />
+                                {searchTerm && (
+                                    <div className="absolute top-11 left-0 w-72 bg-[#1e222d] border border-[#363a45] rounded shadow-2xl max-h-[500px] overflow-y-auto z-[2000] border-t-0">
+                                        {allInstruments.filter(i => i.id.startsWith(searchTerm) || i.id.includes(searchTerm)).map(i => (
+                                            <div key={i.id} className="p-3 hover:bg-blue-600 cursor-pointer text-xs border-b border-[#2b2b43] flex justify-between group" onClick={() => {setPair(i.id); setSearchTerm('');}}>
+                                                <b className="group-hover:translate-x-1 transition-transform">{i.id.replace('_','/')}</b>
+                                                <span className="text-gray-400 text-[10px] uppercase">{i.name}</span>
+                                            </div>
+                                        ))}
+                                    </div>
+                                )}
+                            </div>
+                            
+                            {/* Zaman Dilimleri */}
+                            <div className="flex gap-1 bg-[#1e222d] p-1 rounded border border-[#2b2b43]">
+                                {['M1','M5','M15','H1','H4','D'].map(g => (
+                                    <button 
+                                        key={g} 
+                                        className={`px-3 py-1.5 rounded text-[11px] font-bold transition-all ${gran===g?'bg-blue-600 text-white shadow-lg scale-105':'text-gray-400 hover:text-white hover:bg-[#2a2e39]'}`} 
+                                        onClick={()=>setGran(g)}
+                                    >
+                                        {g}
+                                    </button>
+                                ))}
+                            </div>
+                        </div>
+
+                        {/* Grafik Konteynırı */}
+                        <div className="flex-1 relative border border-[#2b2b43] rounded overflow-hidden shadow-2xl">
+                            <div ref={chartContainerRef} className="w-full h-full"></div>
+                            <div id="price-scale-timer" ref={timerRef}>00.00</div>
+                        </div>
+                    </div>
+                </div>
+            );
+        };
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+    {% endraw %}
+</body>
+</html>
